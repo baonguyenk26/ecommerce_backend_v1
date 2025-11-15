@@ -1,43 +1,53 @@
-import app from './app.js';
 import { config } from './core/config/env.js';
 import { logger } from './core/config/logger.js';
-import { connectRedis } from './core/config/redis.js';
+import { connectRedis, disconnectRedis } from './core/config/redis.js';
 import { connectSupabase } from './core/config/supabase.js';
-// import { connectElastic } from './core/config/elastic.js';
 
-const PORT = config.PORT || 5000;
-
-async function startServer() {
+const startServer = async () => {
     try {
-        await Promise.all([
-            connectSupabase(),
-            connectRedis(),
-            // connectElastic()
-        ]);
+        logger.info('🚀 Initializing server...');
+        await connectRedis();
+        const { default: app } = await import('./app.js');
+        await connectSupabase();
 
-        // Start server
-        app.listen(PORT, () => {
-            logger.info(`✅ Server is running on port ${PORT}`);
-            logger.info(`📚 API Documentation: http://localhost:${PORT}/api-docs`);
-            logger.info(`🚀 Environment: ${config.NODE_ENV}`);
+        const PORT = config.PORT || 3000;
+        const server = app.listen(PORT, () => {
+            logger.info(`
+╔════════════════════════════════════════╗
+║   🚀 Server Started Successfully       ║
+╠════════════════════════════════════════╣
+║   Environment: ${config.NODE_ENV.padEnd(20)}    ║
+║   Port: ${String(PORT).padEnd(27)}    ║
+║   URL: http://localhost:${PORT}           ║
+╚════════════════════════════════════════╝
+      `);
         });
 
-    } catch (error) {
-        logger.error('❌ Failed to start server:', error);
+        const shutdown = async (signal) => {
+            logger.warn(`${signal} received. Closing server...`);
+            server.close(async () => {
+                await disconnectRedis();
+                logger.info('🧹 Server and Redis closed gracefully.');
+
+                process.exit(0);
+            });
+        };
+
+        process.on('SIGINT', () => shutdown('SIGINT'));
+        process.on('SIGTERM', () => shutdown('SIGTERM'));
+        process.on('unhandledRejection', (reason) => {
+            logger.error('Unhandled Rejection:', reason);
+            shutdown('unhandledRejection');
+        });
+        process.on('uncaughtException', (error) => {
+            logger.error('Uncaught Exception:', error);
+            shutdown('uncaughtException');
+        });
+    } catch (err) {
+        logger.error('❌ Failed to start server:', err);
         process.exit(1);
     }
-}
-
-// Handle uncaught exceptions
-process.on('uncaughtException', (error) => {
-    logger.error('❌ Uncaught Exception:', error);
-    process.exit(1);
-});
-
-// Handle unhandled promise rejections
-process.on('unhandledRejection', (error) => {
-    logger.error('❌ Unhandled Rejection:', error);
-    process.exit(1);
-});
+};
 
 startServer();
+

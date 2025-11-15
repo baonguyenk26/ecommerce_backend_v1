@@ -1,38 +1,64 @@
-import redis from 'redis';
+// src/core/config/redis.js
+import Redis from 'ioredis';
 import { config } from './env.js';
 import { logger } from './logger.js';
 
 let redisClient;
 
+/**
+ * Connect to Redis Cloud
+ */
 export const connectRedis = async () => {
-    try {
-        redisClient = redis.createClient({
-            socket: {
-                host: config.REDIS_URL,
-                port: config.REDIS_PORT
-            },
-            password: config.REDIS_PASSWORD
-        });
+  if (redisClient) return redisClient;
 
-        redisClient.on('connect', () => {
-            logger.info('✅ Connected to Redis');
-        });
+  try {
+    logger.info('🔌 Connecting to Redis...');
 
-        redisClient.on('error', (err) => {
-            logger.error('❌ Redis Client Error', err);
-        });
 
-        await redisClient.connect();
+    redisClient = new Redis({
+      host: config.REDIS_URL,
+      port: Number(config.REDIS_PORT),
+      password: config.REDIS_PASSWORD,
+      connectTimeout: 10000,
+      maxRetriesPerRequest: 5,
+      retryStrategy: (times) => {
+        const delay = Math.min(times * 500, 5000);
+        logger.warn(`Redis reconnecting in ${delay}ms (attempt ${times})`);
+        return delay;
+      },
+      reconnectOnError: (err) => {
+        logger.error('Redis reconnectOnError:', err.message);
+        return true;
+      },
+    });
 
-    } catch (error) {
-        logger.error('❌ Failed to connect to Redis:', error);
-        process.exit(1);
-    }
+    redisClient.on('connect', () => logger.info('✅ Redis connected'));
+    redisClient.on('ready', () => logger.info('⚡ Redis ready'));
+    redisClient.on('error', (err) => logger.error('❌ Redis error:', err));
+    redisClient.on('close', () => logger.warn('⚠️ Redis connection closed'));
+
+    await redisClient.ping();
+    logger.info('✅ Redis ping successful');
+
+    return redisClient;
+  } catch (err) {
+    logger.error('❌ Failed to connect Redis:', err);
+    throw err;
+  }
 };
 
 export const getRedisClient = () => {
-    if (!redisClient) {
-        throw new Error('Redis client not initialized. Call connectRedis() first.');
+  if (!redisClient) throw new Error('Redis not initialized. Call connectRedis() first.');
+  return redisClient;
+};
+
+export const disconnectRedis = async () => {
+  if (redisClient) {
+    try {
+      await redisClient.quit();
+      logger.info('🔌 Redis disconnected');
+    } catch (err) {
+      logger.error('❌ Error while disconnecting Redis:', err);
     }
-    return redisClient;
+  }
 };

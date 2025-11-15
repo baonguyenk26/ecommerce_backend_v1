@@ -1,71 +1,71 @@
-import { AppError } from '../../core/utils/app.error.js';
-import * as userRepository from './user.repository.js';
-import { getRedisClient } from '../../core/config/redis.js';
+import { AppError } from "../../core/utils/app.error.js";
+import * as userRepository from "./user.repository.js";
+import { redisCache } from "../../core/config/redis.js";
 
 const CACHE_TTL = 3600; // 1 hour
 
 export const getUserById = async (userId) => {
-    // Try to get from cache first
-    const cachedUser = await getRedisClient.get(`user:${userId}`);
-    if (cachedUser) {
-        return JSON.parse(cachedUser);
-    }
+  // Try to get from cache first
+  const cachedUser = await redisCache.getJSON(`user:${userId}`);
+  if (cachedUser) {
+    return JSON.parse(cachedUser);
+  }
 
-    const user = await userRepository.findById(userId);
-    if (!user) {
-        throw new AppError('User not found', 404);
-    }
+  const user = await userRepository.findById(userId);
+  if (!user) {
+    throw new AppError("User not found", 404);
+  }
 
-    // Cache the user data
-    await getRedisClient.setex(`user:${userId}`, CACHE_TTL, JSON.stringify(user));
+  // Cache the user data
+  await redisCache.setJSON(`user:${userId}`, CACHE_TTL, JSON.stringify(user));
 
-    return user;
+  return user;
 };
 
 export const updateUser = async (userId, updateData) => {
-    const user = await userRepository.findById(userId);
-    if (!user) {
-        throw new AppError('User not found', 404);
-    }
+  const user = await userRepository.findById(userId);
+  if (!user) {
+    throw new AppError("User not found", 404);
+  }
 
-    // Update user
-    const updatedUser = await userRepository.update(userId, updateData);
+  // Update user
+  const updatedUser = await userRepository.update(userId, updateData);
 
-    // Invalidate cache
-    await redisClient.del(`user:${userId}`);
+  // Invalidate cache
+  await redisCache.del(`user:${userId}`);
 
-    return updatedUser;
+  return updatedUser;
 };
 
 export const getAllUsers = async ({ page = 1, limit = 10, search, sortBy }) => {
-    const offset = (page - 1) * limit;
-    
-    const cacheKey = `users:${page}:${limit}:${search}:${sortBy}`;
-    const cachedResult = await redisClient.get(cacheKey);
-    
-    if (cachedResult) {
-        return JSON.parse(cachedResult);
-    }
+  const offset = (page - 1) * limit;
 
-    const { users, total } = await userRepository.findAll({
-        offset,
-        limit,
-        search,
-        sortBy
-    });
+  const cacheKey = `users:${page}:${limit}:${search}:${sortBy}`;
+  const cachedResult = await redisCache.getJSON(cacheKey);
 
-    const result = {
-        users,
-        pagination: {
-            page: parseInt(page),
-            limit: parseInt(limit),
-            total,
-            totalPages: Math.ceil(total / limit)
-        }
-    };
+  if (cachedResult) {
+    return JSON.parse(cachedResult);
+  }
 
-    // Cache the results
-    await redisClient.setex(cacheKey, CACHE_TTL, JSON.stringify(result));
+  const { users, total } = await userRepository.findAll({
+    offset,
+    limit,
+    search,
+    sortBy,
+  });
 
-    return result;
+  const result = {
+    users,
+    pagination: {
+      page: parseInt(page),
+      limit: parseInt(limit),
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+
+  // Cache the results
+  await redisCache.setJSON(cacheKey, CACHE_TTL, JSON.stringify(result));
+
+  return result;
 };
